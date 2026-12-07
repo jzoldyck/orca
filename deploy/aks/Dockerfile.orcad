@@ -1,0 +1,98 @@
+# Hardened multi-stage Dockerfile for headless orcad + Web Client + omp CLI.
+# No Electron, no X11, no DinD, no :latest tags.
+
+ARG NODE_IMAGE=node:24.14.1-bookworm-slim
+ARG PNPM_VERSION=12.18.0
+ARG OMP_VERSION=18.10.3
+
+# --- Stage 1: Build headless orcad, web client, and mobile-web bundle ---
+FROM ${NODE_IMAGE} AS builder
+
+ARG PNPM_VERSION
+ARG OMP_VERSION
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    g++ \
+    git \
+    make \
+    python3 \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g "pnpm@${PNPM_VERSION}"
+
+WORKDIR /build
+
+# Copy dependency manifests and patches first for layer caching.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY config/pnpmfile.cjs config/pnpmfile.cjs
+COPY config/patches config/patches
+COPY native native
+COPY src/packages src/packages
+
+RUN pnpm install --frozen-lockfile
+
+COPY mobile/package.json mobile/pnpm-lock.yaml mobile/
+RUN pnpm -C mobile install --frozen-lockfile
+
+COPY . .
+
+RUN pnpm run build:mobile-web \
+  && pnpm run build:web \
+  && pnpm run build:orcad
+
+# Install omp CLI into an isolated prefix for copying to runtime.
+RUN npm install -g --prefix /opt/omp --omit=dev "@oh-my-pi/pi-coding-agent@${OMP_VERSION}"
+
+# --- Stage 2: Minimal non-root runtime image ---
+FROM ${NODE_IMAGE} AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    ca-certificates \
+    git \
+    tini \
+  && rm -rf /var/lib/apt/lists/*
+
+ARG ORCA_UID=10001
+ARG ORCA_GID=10001
+
+RUN groupadd --gid "${ORCA_GID}" orca \
+  && useradd --uid "${ORCA_UID}" --gid "${ORCA_GID}" --create-home --home-dir /home/orca --shell /bin/bash orca \
+  && mkdir -p /opt/orca /var/lib/orca /home/orca/.omp/agent \
+  && chown -R "${ORCA_UID}:${ORCA_GID}" /var/lib/orca /home/orca
+
+COPY --from=builder /build/out/orcad /opt/orca/orcad
+COPY --from=builder /build/out/runtimes /opt/orca/runtimes
+COPY --from=builder /build/out/web /opt/orca/web
+COPY --from=builder /opt/omp /opt/omp
+
+# Offline-safe OMP defaults.
+COPY --chown=${ORCA_UID}:${ORCA_GID} <<'EOF' /home/orca/.omp/agent/config.yml
+models:
+  offline: true
+telemetry:
+  otlpExportEnabled: false
+dev:
+  autoqa: false
+update:
+  auto: false
+EOF
+
+ENV HOME=/home/orca \
+    NODE_ENV=production \
+    ORCA_SERVE_RUNTIME=orcad \
+    ORCA_USER_DATA=/var/lib/orca \
+    PATH="/opt/omp/bin:${PATH}"
+
+WORKDIR /home/orca
+USER ${ORCA_UID}:${ORCA_GID}
+
+EXPOSE 6768
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:6768/web-index.html').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+
+ENTRYPOINT ["/usr/bin/tini", "--", "node", "/opt/orca/orcad/index.js"]
+CMD ["--bind", "0.0.0.0", "--port", "6768", "--web-client-root", "/opt/orca/web", "--refuse-public", "--no-pairing"]
