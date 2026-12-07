@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: orca-bot
+spec:
+  type: ClusterIP
+  ports:
+    - name: orcad-ws
+      port: 6768
+      targetPort: orcad-ws
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: orca-bot

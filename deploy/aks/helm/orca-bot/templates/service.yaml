@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "orca-bot.fullname" . }}
+  labels:
+    {{- include "orca-bot.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: orcad-ws
+      protocol: TCP
+      name: orcad-ws
+  selector:
+    {{- include "orca-bot.selectorLabels" . | nindent 4 }}

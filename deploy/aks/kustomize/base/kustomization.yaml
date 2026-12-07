@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+commonLabels:
+  app.kubernetes.io/name: orca-bot
+  app.kubernetes.io/part-of: orca-enterprise
+
+resources:
+  - serviceaccount.yaml
+  - statefulset.yaml
+  - service.yaml
+  - networkpolicy.yaml
+  - secretproviderclass.yaml

@@ -1,0 +1,149 @@
+replicaCount: 1
+
+image:
+  repository: exampleacr.azurecr.io/orca/orcad
+  pullPolicy: IfNotPresent
+  tag: '0.1.0'
+
+imagePullSecrets: []
+nameOverride: ''
+fullnameOverride: ''
+
+serviceAccount:
+  create: true
+  name: ''
+  annotations:
+    # Azure Workload Identity client ID (placeholder; replace with your managed identity client ID)
+    azure.workload.identity/client-id: '00000000-0000-0000-0000-000000000000'
+
+podAnnotations: {}
+podLabels:
+  azure.workload.identity/use: 'true'
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop:
+      - ALL
+
+orcad:
+  port: 6768
+  bind: '0.0.0.0'
+  userDataDir: '/var/lib/orca'
+  refusePublic: true
+  noPairing: true
+  extraArgs: []
+  extraEnv: []
+
+service:
+  # ClusterIP only — never expose orcad directly via LoadBalancer or NodePort
+  type: ClusterIP
+  port: 6768
+
+ingress:
+  enabled: false
+  className: 'azure-application-gateway'
+  annotations:
+    # Internal-only ingress with Entra ID / OIDC auth (example annotations for AGIC / ingress-nginx + oauth2-proxy)
+    appgw.ingress.kubernetes.io/use-private-ip: 'true'
+    appgw.ingress.kubernetes.io/backend-protocol: 'http'
+    # If using ingress-nginx internal + oauth2-proxy for Entra ID OIDC:
+    # nginx.ingress.kubernetes.io/auth-url: "https://auth.internal.example.com/oauth2/auth"
+    # nginx.ingress.kubernetes.io/auth-signin: "https://auth.internal.example.com/oauth2/start?rd=$escaped_request_uri"
+    # nginx.ingress.kubernetes.io/auth-response-headers: "X-Auth-Request-User,X-Auth-Request-Email"
+  hosts:
+    - host: orca-bot.internal.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: orca-bot-internal-tls
+      hosts:
+        - orca-bot.internal.example.com
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: 2000m
+    memory: 4Gi
+
+persistence:
+  enabled: true
+  storageClassName: 'managed-csi-premium'
+  accessModes:
+    - ReadWriteOnce
+  size: 20Gi
+
+chromiumShm:
+  enabled: true
+  sizeLimit: 1Gi
+
+livenessProbe:
+  initialDelaySeconds: 20
+  periodSeconds: 15
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+networkPolicy:
+  enabled: true
+  # Namespace/Pod selector for internal ingress controller / gateway allowed to reach orcad
+  ingressGatewayNamespaceSelector:
+    kubernetes.io/metadata.name: ingress-internal
+  ingressGatewayPodSelector: {}
+  # Private LLM endpoint CIDRs (e.g., Azure OpenAI Private Endpoint subnet/IP)
+  privateLlmCidrs:
+    - 10.20.0.0/16
+  privateLlmPorts:
+    - 443
+  # GitHub API / Git HTTPS CIDRs (placeholder; restrict to your GitHub Enterprise Server or GitHub meta CIDRs)
+  githubCidrs:
+    - 140.82.112.0/20
+    - 192.30.252.0/22
+  githubPorts:
+    - 443
+  # Additional egress rules if needed
+  extraEgress: []
+
+secretProviderClass:
+  enabled: true
+  name: ''
+  # Azure Workload Identity + Key Vault CSI driver parameters (placeholders only)
+  clientId: '00000000-0000-0000-0000-000000000000'
+  tenantId: '00000000-0000-0000-0000-000000000000'
+  keyvaultName: 'example-orca-kv'
+  objects:
+    - objectName: 'orca-llm-api-key'
+      objectType: 'secret'
+    - objectName: 'orca-github-app-private-key'
+      objectType: 'secret'
+  secretObjects:
+    - secretName: orca-bot-kv-secrets
+      type: Opaque
+      data:
+        - objectName: 'orca-llm-api-key'
+          key: 'LLM_API_KEY'
+        - objectName: 'orca-github-app-private-key'
+          key: 'GITHUB_APP_PRIVATE_KEY'
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

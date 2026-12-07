@@ -1,0 +1,14 @@
+apiVersion: v2
+name: orca-bot
+description: Hardened Private AKS Helm chart for Option A Central Orca Bot (headless orcad)
+type: application
+version: 0.1.0
+appVersion: '0.1.0'
+keywords:
+  - orca
+  - orcad
+  - aks
+  - enterprise
+home: https://github.com/jzoldyck/orca
+sources:
+  - https://github.com/jzoldyck/orca
